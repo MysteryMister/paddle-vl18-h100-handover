@@ -1,0 +1,11 @@
+The optional PaddleOCR-VL batched vision encoder adapter under
+deploy/runtime/vllm_plugin is derived from Apache-2.0 PaddlePaddle/PaddleX
+v3.8.0 and vLLM v0.19.0. Its source retains the upstream copyright and license
+notice. This bundle adapts model registration for the pinned pip vLLM runtime.
+
+PaddleX source:
+https://github.com/PaddlePaddle/PaddleX/tree/v3.8.0/paddlex/inference/genai/models/paddleocr_vl_09b
+vLLM source:
+https://github.com/vllm-project/vllm/tree/v0.19.0/vllm/model_executor/models
+
+The models and Python wheels are separately distributed by their publishers.

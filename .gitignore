@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+/model-archives/
+/models/
+/test-inputs/
+/results-h100/
+/smoke-ocr.json
+.env
+.env.*
+*.tar
+*.tar.gz
+*.zip
+*.safetensors
+*.pdiparams

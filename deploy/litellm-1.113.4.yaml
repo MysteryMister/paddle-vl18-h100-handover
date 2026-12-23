@@ -1,0 +1,8 @@
+model_list:
+  - model_name: paddleocr-vl-1.8
+    litellm_params:
+      model: mistral/mistral-ocr-latest
+      api_base: os.environ/PADDLE_OCR_ADAPTER_BASE_URL
+      api_key: os.environ/PADDLE_OCR_ADAPTER_API_KEY
+    model_info:
+      mode: ocr

@@ -1,0 +1,101 @@
+# CUDA base for linux/amd64. Install vLLM from its published Python wheel.
+ARG CUDA_IMAGE=docker.io/nvidia/cuda:12.9.1-cudnn-devel-ubuntu24.04@sha256:1cb02388491c05441f8963d42bc38b6ec5462fba95a8e3bb2cb8e6091f0738c8
+FROM ${CUDA_IMAGE}
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu129
+ARG VLLM_VERSION=0.19.0
+ARG TORCH_VERSION=2.10.0+cu129
+ARG TORCHVISION_VERSION=0.25.0+cu129
+ARG TORCHAUDIO_VERSION=2.10.0+cu129
+ARG PADDLEPADDLE_VERSION=3.3.1
+ARG PADDLEOCR_VERSION=3.8.0
+ARG PADDLEX_VERSION=3.8.0
+ARG PADDLE_GPU_INDEX_URL=https://www.paddlepaddle.org.cn/packages/stable/cu129/
+ARG FASTAPI_VERSION=0.141.1
+ARG HTTPX_VERSION=0.28.1
+ARG UVICORN_VERSION=0.52.4
+
+ARG UBUNTU_MIRROR=
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/home/paddleocr \
+    VLLM_ENV=/home/paddleocr/vllm-venv \
+    LAYOUT_ENV=/home/paddleocr/layout-venv \
+    GATEWAY_ENV=/home/paddleocr/gateway-venv \
+    MODEL_HOME=/home/paddleocr/.paddlex/official_models \
+    PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    PADDLE_STACK_VLLM_EXECUTABLE=/home/paddleocr/vllm-venv/bin/vllm \
+    PADDLE_STACK_VLLM_MODEL_NAME=PaddleOCR-VL-1.8-0.9B \
+    PADDLE_STACK_VLLM_MODEL_DIR=/home/paddleocr/.paddlex/official_models/PaddleOCR-VL-1.8 \
+    PADDLE_STACK_VLLM_GPU_MEMORY_UTILIZATION=0.6 \
+    PADDLE_STACK_VLLM_MAX_NUM_SEQS=16 \
+    PADDLE_STACK_VLLM_MAX_NUM_BATCHED_TOKENS=16384 \
+    PADDLE_STACK_LAYOUT_EXECUTABLE=/home/paddleocr/layout-venv/bin/paddlex \
+    PADDLE_STACK_PIPELINE_CONFIG=/home/paddleocr/config/pipeline_config_vllm.yaml \
+    PADDLE_STACK_GATEWAY_PYTHON=/home/paddleocr/gateway-venv/bin/python \
+    PADDLE_STACK_GATEWAY_APP=paddle_litellm_ocr.api:app \
+    PADDLE_STACK_STARTUP_TIMEOUT_SECONDS=1800 \
+    OCR_SERVICE_MODEL_NAME=paddleocr-vl-1.8 \
+    PADDLE_USE_DOC_ORIENTATION_CLASSIFY=true \
+    PADDLE_USE_DOC_UNWARPING=false \
+    PADDLE_USE_LAYOUT_DETECTION=true
+
+RUN if [[ -n "${UBUNTU_MIRROR}" ]]; then \
+        sed -i -E "s|https?://(archive|security)\.ubuntu\.com/ubuntu/?|${UBUNTU_MIRROR%/}/|g" /etc/apt/sources.list.d/ubuntu.sources; \
+    fi \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        build-essential ca-certificates curl ffmpeg libgl1 libglib2.0-0 libgomp1 \
+        ninja-build python3 python3-dev python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python3 -m venv "${VLLM_ENV}" \
+    && "${VLLM_ENV}/bin/python" -m pip install --only-binary=:all: \
+        --index-url "${TORCH_INDEX_URL}" \
+        "torch==${TORCH_VERSION}" "torchvision==${TORCHVISION_VERSION}" "torchaudio==${TORCHAUDIO_VERSION}" \
+    && "${VLLM_ENV}/bin/python" -m pip install --only-binary=vllm \
+        "vllm==${VLLM_VERSION}" \
+    && "${VLLM_ENV}/bin/python" -c \
+        "from importlib.metadata import version; import torch; assert version('vllm') == '${VLLM_VERSION}'; assert torch.version.cuda == '12.9'" \
+    && "${VLLM_ENV}/bin/python" -m pip check
+
+RUN python3 -m venv "${LAYOUT_ENV}" \
+    && "${LAYOUT_ENV}/bin/python" -m pip install --no-cache-dir \
+        "paddlepaddle-gpu==${PADDLEPADDLE_VERSION}" \
+        --index-url "${PADDLE_GPU_INDEX_URL}" \
+    && "${LAYOUT_ENV}/bin/python" -m pip install --no-cache-dir \
+        "paddleocr[doc-parser]==${PADDLEOCR_VERSION}" \
+        "paddlex[serving]==${PADDLEX_VERSION}" \
+    && "${LAYOUT_ENV}/bin/python" -c \
+        "from importlib.util import find_spec; assert find_spec('torch') is None" \
+    && "${LAYOUT_ENV}/bin/python" -m pip check
+
+RUN python3 -m venv "${GATEWAY_ENV}" \
+    && "${GATEWAY_ENV}/bin/python" -m pip install --no-cache-dir \
+        "fastapi==${FASTAPI_VERSION}" \
+        "httpx==${HTTPX_VERSION}" \
+        "uvicorn[standard]==${UVICORN_VERSION}" \
+    && "${GATEWAY_ENV}/bin/python" -m pip check
+
+WORKDIR /home/paddleocr
+
+COPY paddle_litellm_ocr ./paddle_litellm_ocr
+COPY deploy/pipeline_config_vllm_manual.yaml ./config/pipeline_config_vllm.yaml
+COPY deploy/runtime ./handover
+COPY deploy/tools/benchmark.py deploy/tools/flash-check.py ./handover/
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30m --retries=5 \
+    CMD /home/paddleocr/gateway-venv/bin/python -c \
+        "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).read()"
+
+ENTRYPOINT ["/home/paddleocr/gateway-venv/bin/python", "/home/paddleocr/handover/start_profile.py"]
